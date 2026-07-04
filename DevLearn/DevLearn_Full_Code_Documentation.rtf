@@ -1,0 +1,156 @@
+{\rtf1\ansi\deff0
+{\fonttbl{\f0\fswiss Helvetica;}}
+\f0\fs20
+DevLearn - Full Code Documentation (For Presentation)\par
+\par
+This document is written for someone who must defend the project in front of reviewers. It explains architecture, components, important classes, methods, variables, configuration (OAuth/JWT), database interactions, background services, and the frontend API usage. It also includes suggested answers to likely questions.\par
+\par
+1) High-level overview\par
+- Project name: DevLearn\par
+- Purpose: a web application to host lessons and quizzes, track user progress and scores, and provide administration features (create/update lessons, quizzes, view leaderboards).\par
+- Structure: a backend (ASP.NET Core Web API, .NET 8) and a frontend (JavaScript/React).\par
+\par
+2) Backend (folder: backend) - responsibilities\par
+- Exposes RESTful HTTP endpoints (Controllers) for frontend consumption.\par
+- Manages business logic via Controllers, Services, Data Access (Entity Framework Core), and DTOs.\par
+- Auth & security: JWT bearer tokens are used to authenticate API requests.\par
+- Email: Mail sending via MailKit with a background queue to avoid blocking requests.\par
+- Database: MySQL (Pomelo provider) accessed via Entity Framework Core (EF Core). Migrations and seeders populate initial data.\par
+\par
+3) Key backend files and what to know about each (summary of controllers, services, models, DTOs)\par
+Note: The project contains the following controllers (each is a REST controller handling related endpoints):\par
+- `AuthController.cs`\par
+  - Typical methods: `Register`, `Login`, `RequestPasswordReset`, `ResetPassword`.\par
+  - Responsibilities: user creation, password hashing (BCrypt), generating JWT tokens on login, issuing password reset tokens stored in `PasswordReset` model.\par
+- `Users`/`ProfileController.cs`\par
+  - Typical methods: `GetProfile`, `UpdateProfile`.\par
+  - Responsibilities: return user profile and manage updates.\par
+- `LessonsController.cs` and `QuizzesController.cs`\par
+  - Typical methods: `GetAllLessons`, `GetLessonById`, `CreateLesson`, `UpdateLesson`, `GetQuiz`, `SubmitQuiz`.\par
+  - Responsibilities: CRUD for lessons and quizzes. For quizzes, the app supports static quiz data and dynamic questions fetched from an external Quiz API when a lesson has a Category set (see `QuizApiService.cs`).\par
+- `ProgressController.cs`\par
+  - Typical methods: `GetProgressForUser`, `UpdateProgress`.\par
+  - Responsibilities: track user progress (`UserProgress` model) and update progress after quiz completion.\par
+- `LeaderboardController.cs`\par
+  - Typical methods: `GetLeaderboard`.\par
+  - Responsibilities: compute and return rankings based on quiz results (using `QuizResult` model and aggregated scores).\par
+- `AdminController.cs`\par
+  - Typical methods: administrative endpoints for managing lessons/quizzes/users. Requires admin authorization (role checks).\par
+- `BookmarksController`, `CommentsController`, `CertificatesController`, `NotesController`, `RatingsController`\par
+  - Responsibilities: small features for user interactions with lessons (bookmarking, commenting, notes), rating lessons, and issuing certificates. Each controller exposes endpoints to create/read/delete the related resources stored in the database.\par
+\par
+Services (folder: `Services`) - purpose and key classes:\par
+- `EmailService.cs`\par
+  - Purpose: encapsulates logic to construct and send emails using MailKit. Provides methods like `SendEmailAsync` that accept recipients, subject, and body.\par
+- `BackgroundEmailQueue.cs` and `EmailWorker.cs`\par
+  - Purpose: queue email send requests (non-blocking) and a background worker processes the queue. This avoids delaying HTTP responses while sending mail.\par
+- `QuizApiService.cs`\par
+  - Purpose: when a lesson has a Category property, the app will call an external Quiz API to obtain dynamic questions. This is the default behavior per project guidelines. It exposes methods such as `FetchQuestionsAsync(category, count)` and maps the returned payloads into internal DTOs used by the quiz flow.\par
+- `InMemoryTempQuizStore.cs`\par
+  - Purpose: temporary in-memory store for quizzes in progress; used when quizzes are dynamic or need ephemeral storage between requests.\par
+\par
+Models (folder: `Models`) - data shapes persisted in the database via EF Core\par
+- `User`\par
+  - Fields: `Id`, `Email`, `PasswordHash`, `Role`, `DisplayName`, etc. Passwords are not stored in plain text — `BCrypt` is used for hashing.\par
+- `Lesson`\par
+  - Fields: `Id`, `Title`, `Content`, `Category`, `CreatedAt`, `UpdatedAt`. The `Category` field is used to fetch dynamic quiz questions from the external Quiz API when present.\par
+- `Quiz`, `QuizResult`\par
+  - `Quiz`: static quiz questions stored with a lesson, with fields like `Id`, `LessonId`, `Questions` (structured), `CreatedAt`.\par
+  - `QuizResult`: stores results of a quiz attempt: `UserId`, `Score`, `MaxScore`, `TakenAt`, etc. Used for the leaderboard.\par
+- `UserProgress`\par
+  - Tracks per-user progress for lessons and quizzes (percent completed, completedAt timestamps).\par
+- `Bookmark`, `Comment`, `Note`, `Certificate`, `LessonRating`\par
+  - Simple models storing user interactions: bookmarks point to a lesson; comments have text and author; ratings store a numeric score and reference a lesson; certificates represent completion achievements.\par
+\par
+DTOs (folder: `DTOs`) - purpose\par
+- DTOs (data transfer objects) are used to define what data crosses the API boundary between client and server. They decouple internal model shapes from the public contract. Examples: `AuthDtos.cs` (login/register payloads), `LessonDtos.cs`, `QuizDtos.cs` (request/response shapes used for quiz question payloads).\par
+\par
+Data (folder: `Data`)\par
+- `AppDbContext.cs`: EF Core DbContext registering `DbSet<T>` for each model type. Configures relationships, indexes, and schema details.\par
+- `LessonSeeder.cs` and `QuizSeeder.cs`: seeders that insert initial lessons and quizzes on database creation, used during development or tests.\par
+\par
+Migrations\par
+- The project uses EF Core migrations (folder: `Migrations`). Migrations are generated snapshots of schema changes and are applied to keep the database schema consistent. Example migration: `20260411175643_AddLessonRatings` which would add a `LessonRating` table.\par
+\par
+Configuration and environment files\par
+- `appsettings.json` and `appsettings.Development.json`: store configuration such as connection strings, SMTP settings, JWT token parameters (Issuer, Audience, Key, TokenLifetime), and logging configuration.\par
+\par
+4) Authentication & Authorization (OAuth / JWT)\par
+- The project uses JWT bearer tokens for authentication (common in modern SPAs). The flow:\par
+  1. User sends credentials to `AuthController.Login`.\par
+  2. Server validates credentials (look up user by email, compare `BCrypt` hash).\par  
+  3. If valid, server creates a JWT token containing claims like `sub` (user id) and `role`. The token is signed with a secret key configured in `appsettings.json`.\par
+  4. The frontend stores the token (commonly in memory or secure storage) and sends it in the `Authorization: Bearer <token>` header on subsequent API requests.\par
+  5. The backend validates the token on each request using middleware added in `Program.cs` (AddAuthentication + AddJwtBearer). Roles can protect endpoints (e.g., `[Authorize(Roles = "Admin")]`).\par
+- Notes about OAuth: This project uses JWT, not the full OAuth2 authorization code flow. If external OAuth providers are used elsewhere, the pattern is similar: receive an external token or code, map the external identity to an internal user, and issue a JWT for internal APIs.\par
+\par
+5) Background processing and Email sending\par
+- The `BackgroundEmailQueue` is an in-memory queue that controllers or services push email requests to, to avoid direct SMTP delays in HTTP request handling.\par
+- `EmailWorker` hosts a background service (IHostedService) that continuously dequeues and sends messages using `EmailService`.\par
+- `EmailService` itself uses MailKit for SMTP, constructs MIME messages, and supports HTML/text content. SMTP settings come from `appsettings.json` (SMTP host, port, username, password, TLS settings).\par
+\par
+6) Database interactions and EF Core patterns\par
+- All read/write operations go through `AppDbContext` (DbContext). Use `AsNoTracking()` for read-only queries when performance is important. Use transactions for multiple related writes.\par
+- Use migrations to change schema; do not manually edit the DB schema in production. Keep migration history in the codebase.\par
+- Seeders populate dev/test data. They should be idempotent.\par
+\par
+7) Frontend (folder: frontend) - responsibilities and key pages\par
+- Built with React (JSX files). The frontend's responsibilities are UI, calling backend APIs, holding token state, routing, and rendering pages like Dashboard, Admin, Quiz, and Leaderboard.\par
+- Important pages (examples from codebase): `Dashboard.jsx`, `AdminPage.jsx`, `LeaderboardPage.jsx`, `Quiz.jsx`.\par
+- `apiService.js`: central module to call backend endpoints. It attaches the JWT from local storage (or in-memory store) to `Authorization` header and handles JSON parsing and error handling.\par
+- UI components call endpoints like `GET /api/lessons`, `POST /api/quizzes/{id}/submit`, and `GET /api/leaderboard`. For dynamic quizzes, the frontend requests a quiz from `QuizzesController` which may proxy questions from the external Quiz API.\par
+\par
+8) How to explain and defend specific code constructs (method-by-method rationale)
+This section explains how to discuss the purpose of small constructs. Use the examples below to craft explanations for any method during the defense.
+- Controller methods (e.g. `GetLessonById(int id)`): explain it is an HTTP GET endpoint used by the frontend to fetch lesson data. Mention route, input validation, authorization attributes, and the return type (DTO). If the method uses the DbContext, explain which `DbSet` it queries and why (e.g., eager loading includes related quizzes).\par
+- Service methods (e.g. `SendEmailAsync(EmailMessage message)`): explain the separation of concerns — controllers orchestrate actions while services perform external operations (SMTP, third-party API calls). Mention unit testing: services are injected and can be mocked.\par
+- DTO mappers: explain they translate from domain models (EF Entities) to API shape. This prevents leaking internal schema and allows independent evolution.\par
+- Background worker `ExecuteAsync` loop: explain it runs in the background, respects cancellation tokens, and processes a queue. This prevents web requests from waiting for slow external IO.\par
+- Password handling: explain BCrypt usage, how `BCrypt.Verify` ensures secure comparison and how salt is embedded in the hash — never store plaintext passwords.\par
+- JWT signing: explain token lifetime (short), signing key, and why limited lifetime and refresh mechanisms are important. If refresh tokens are implemented, explain their storage and revocation strategy.\par
+\par
+9) Common questions and suggested answers
+- Q: Why use EF Core and not direct SQL?\par
+  A: EF Core provides a strongly-typed data model, migrations to evolve schema safely, and automatic mapping that reduces boilerplate. For performance-critical paths, raw SQL can be used via `FromSqlRaw`.\par
+- Q: How is security enforced?\par
+  A: JWT authentication, password hashing, role-based authorization attributes on controllers or endpoints, and HTTPS enforced in hosting. Sensitive settings (JWT key, SMTP credentials) are loaded from environment variables or `appsettings` and should be stored in a secrets manager for production.\par
+- Q: How do you handle race conditions or concurrent updates?\par
+  A: Use database transactions for related updates, optimistic concurrency via rowversion/timestamp fields if needed, and avoid in-memory state across multiple server instances (use distributed caches or DB for shared state).\par
+- Q: How are external API failures handled (Quiz API, SMTP)?\par
+  A: Service layer includes retries and exception handling, with fallbacks where appropriate. For emails, the background queue can retry or log failure and alert admins. For dynamic quizzes, if external API fails the app can fall back to static stored quiz questions.\par
+- Q: How to unit test controllers and services?\par
+  A: Use dependency injection to replace `DbContext` with an in-memory provider (or mock repositories) and mock external services. Test controllers with mocked services to verify behavior and HTTP responses.\par
+\par
+10) Practical tips for the presentation and code defense\par
+- Know the request flows: user login -> JWT -> protected endpoint request -> Db read/write -> response.\par
+- Be able to open `Program.cs` and explain middleware order: exception handler, HTTPS redirection, authentication, authorization, routing, endpoints.\par
+- Show a sample API call using `apiService.js` to illustrate how the frontend sends tokens.\par
+- Be ready to explain one end-to-end path: e.g., student takes a quiz: `Quiz.jsx` requests questions -> controller returns questions (static or via `QuizApiService`) -> user submits answers -> controller computes score, stores `QuizResult`, updates `UserProgress`, and returns result -> frontend updates UI and leaderboard.\par
+- If asked about improvements: mention input validation (FluentValidation), logging improvements (structured logs), distributed caching, rate limiting, and storing background jobs in a durable queue (e.g., Hangfire) for production.\par
+\par
+11) Where to find things in the repo (file map)
+- backend/Program.cs: app startup and DI registration.\par
+- backend/Controllers/*.cs: controllers for API endpoints.\par
+- backend/Services/*.cs: mail, external API integrations, background services.\par
+- backend/Models/*.cs: EF entity models.\par
+- backend/DTOs/*.cs: request/response shapes.\par
+- backend/Data/AppDbContext.cs: EF Core DbContext.\par
+- backend/Migrations: EF Core migrations.\par
+- backend/appsettings.json: configuration values such as DB connection, SMTP, JWT settings.\par
+- frontend/src/pages/*.jsx: React pages (Dashboard, AdminPage, LeaderboardPage, Quiz).\par
+- frontend/src/services/apiService.js: central API client used by UI components.\par
+\par
+12) Final checklist before presentation\par
+- Run the app locally and exercise key flows (login, view lesson, take quiz, admin create lesson).\par
+- Open `Program.cs` and be prepared to explain service registrations and middleware ordering.\par
+- Open `AuthController` and `Quiz`-related controllers to show security and flow.\par
+- Show `EmailService` and `EmailWorker` to explain background processing.\par
+- Have an example JWT, show its decoded claims in https://jwt.io to illustrate what information is inside.\par
+\par
+Appendix: Useful commands\par
+- Run backend: `dotnet run` in `backend` folder.\par
+- Run frontend: `npm install` and `npm start` from `frontend` folder (if applicable).\par
+- Apply migrations: `dotnet ef database update` from `backend` (requires EF tools).\par
+\par
+End of document.
+}

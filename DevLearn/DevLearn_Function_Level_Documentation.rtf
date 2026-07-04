@@ -1,0 +1,170 @@
+{\rtf1\ansi\deff0
+{\fonttbl{\f0\fswiss Helvetica;}}
+\f0\fs20
+DevLearn - Function-level Documentation and How to Defend Each Method\par
+\par
+Purpose of this document:\par
+This file explains how to analyze and defend any function, method, variable, or authentication piece in the DevLearn codebase. It includes: a repeatable template for documenting a method, concrete examples from the repository (backend `Program.cs`, `EmailService`, and `ProgressController`), explanation of JWT authentication, and a study checklist you can use while preparing to defend code in an interview or presentation. Save and open this file with Microsoft Word.
+\par
+---------------------------------------------------------------------\par
+1) How to read and describe any function (use this template for every method)\par
+When asked about any function, systematically cover these points in your answer. Practicing this will let you explain every method clearly and consistently.
+\par
+- Location and signature:\par
+  - Where the function lives (file and class) and its full signature including access modifier, return type, name, and parameters. Example: `public async Task<IActionResult> CompleteLesson(int lessonId, [FromQuery] int durationMinutes = 0)` in `ProgressController`.
+\par
+- Purpose / intent:\par
+  - One-sentence statement: what the function is supposed to do and why it exists.
+\par
+- Inputs (parameters and external state):\par
+  - Describe each parameter and any assumptions about their values. Mention where values come from (HTTP route, query, body, configuration, environment).
+\par
+- Output / return values / side effects:\par
+  - What the function returns, and the important side effects (database writes, email queueing, file I/O, network calls). If it throws, list expected exceptions.
+\par
+- Dependencies and collaborators:\par
+  - Which services, repositories, or global objects the function uses (DbContext, EmailService, HttpClient, IConfiguration). Mention injection in constructor.
+\par
+- Security / Authorization / Input validation:\par
+  - Whether the function enforces authentication/authorization attributes, checks roles, or validates inputs. Mention potential security risks (e.g., missing validation allowing SQL-like inputs) and mitigations.
+\par
+- Error handling and logging:\par
+  - How errors are surfaced (HTTP status codes, exceptions). Explain whether there is try/catch or reliance on global middleware, and where logs are emitted.
+\par
+- Testing strategy:\par
+  - How to unit test: mock dependencies (DbContext with test provider or repository interface, EmailService mocked), what assertions to make, example edge cases to include.
+\par
+- Complexity and performance considerations:\par
+  - Big-O where relevant, DB query behavior (N+1 problems, eager vs lazy loading), and suggestions for optimization.
+\par
+- Related functions / call graph:\par
+  - What calls this function and what this function calls. Mention any DTOs or models passed in/out.
+\par
+Use this template for every function during your defense. It keeps answers organized and makes it easy to handle follow-ups.
+\par
+---------------------------------------------------------------------\par
+2) Example: `Program.cs` (application startup and registration)\par
+- Location and signature:\par
+  - File: `backend/Program.cs` — top-level application startup. No explicit method signature because it uses the top-level statements pattern in .NET 6+.
+\par
+- Purpose:\par
+  - Configure services, middleware, database, authentication, CORS, swagger, hosted services, and start the web host.
+\par
+- Important lines to know and how to explain them:\par
+  - `builder.Services.AddDbContext<AppDbContext>(...)` — registers EF Core `AppDbContext` with the DI container. The `UseMySql` line uses the connection string and auto-detects server version. Side effect: controllers/services receive `AppDbContext` via constructor injection.
+\par
+  - JWT configuration block — sets up authentication using `AddJwtBearer` and `TokenValidationParameters`. Explain each parameter: `ValidateIssuer`, `ValidateAudience`, `ValidateLifetime`, `ValidateIssuerSigningKey`, and `IssuerSigningKey` (HMAC symmetric key from `Jwt:Key`). This determines how tokens are validated. Mention where JWT settings come from (`appsettings.json` or environment variables via `builder.Configuration`).
+\par
+  - `builder.Services.AddHostedService<DevLearn.Services.EmailWorker>();` — registers a background worker that will run for the lifetime of the application. This is used for sending queued emails asynchronously.
+\par
+  - `app.UseCors("AllowReact");` — applies the CORS policy allowing the React dev servers to call the API; useful to explain when debugging locally.
+\par
+  - `db.Database.EnsureCreated();` — ensures the database exists; in production you might prefer `Migrate()` to apply migrations.
+\par
+- Inputs/Outputs/Side effects:\par
+  - Reads configuration values, registers services and middleware. Side effect: creates DB if missing and starts background services.
+\par
+- Testing/Defendable points:\par
+  - Explain why authentication is configured before `UseAuthorization()` and why middleware order matters. Mention potential improvements such as stronger secret storage, token lifetime management and refresh tokens.
+\par
+---------------------------------------------------------------------\par
+3) Example: `EmailService` (how a service method works)\par
+Files: `backend/Services/EmailService.cs`\par
+Overview: the `EmailService` exposes methods used by controllers and other services to enqueue various email types. The actual sending is performed by the background worker which executes queued delegates.
+\par
+Key methods and how to explain them in defense:
+\par
+- `SendAsyncInternal(string toEmail, string toName, string subject, string htmlBody)` (private async Task)\par
+  - Purpose: performs the real SMTP operation using `MailKit.SmtpClient`.
+  - Inputs: recipient email/name, subject, payload HTML. Uses `_config` to read SMTP host, port, sender credentials.
+  - Side effects: network calls to SMTP server. Must connect, authenticate, send, disconnect. Exceptions propagate to caller (or are caught by caller loop).
+  - Security: SMTP credentials are read from configuration. In production store them securely (Key Vault). Use `SecureSocketOptions.StartTls` which requests STARTTLS.
+  - Testing: for unit tests, keep this method private and test higher-level behavior; for integration, run against a test SMTP server or use a mock/stub implementation of `IEmailService`.
+\par
+- `EnqueueEmail(...)` (private void)\par
+  - Purpose: places an email send job into the `IBackgroundEmailQueue`. The queued job is a delegate that will retry up to 3 times and delay between attempts.
+  - Inputs: recipient metadata and HTML body.
+  - Side effects: does not directly send email; it schedules the work. If queue is in-memory, it's not durable across restarts — mention this when defending production-readiness and propose durable queues (e.g., Azure Queue, RabbitMQ, Hangfire).
+  - Error handling: the worker wrapper logs warning on each attempt and an error after giving up.
+\par
+- `SendWelcomeEmailAsync`, `SendPasswordResetEmailAsync`, `SendQuizCertificateEmailAsync`, `SendLessonCompletionEmailAsync`, `SendAdminNotificationAsync`\par
+  - Purpose: each constructs an HTML template with personalization and calls `EnqueueEmail(...)`. They are `async Task` and complete quickly because the actual sending is deferred.
+  - Inputs: user email, name, tokens or context (lessonTitle, score, resetToken).\par
+  - Security/privacy: templates may contain links with tokens (e.g., password reset). Ensure tokens are short-lived and validated server-side. Avoid leaking tokens in logs.
+  - Testing: verify that `QueueEmail` was called on the queue mock with an action; do not assert raw SMTP behavior in unit tests.
+\par
+Defensible improvements to mention:\par
+- Move queue to durable storage for resilience; use exponential backoff for retries; avoid storing plain credentials; use templating engine to separate markup from code.
+\par
+---------------------------------------------------------------------\par
+4) Example: `ProgressController` methods (detailed walkthrough)\par
+File: `backend/Controllers/ProgressController.cs`\par
+Constructor: `public ProgressController(AppDbContext db, DevLearn.Services.IEmailService emailService)`\par
+  - Dependencies: `AppDbContext` for DB access and `IEmailService` for queued emails. These are injected via DI.
+\par
+A. `GetMyProgress()` (GET `/api/progress`)\par
+- Signature: `public async Task<IActionResult> GetMyProgress()`; requires `[Authorize]` so the `User` principal is available.
+- Purpose: return the user's progress across lessons including percent complete and time spent.
+- Inputs: none from route; uses `UserId` property which reads claim `ClaimTypes.NameIdentifier` from JWT claims.
+- Operations: queries `_db.Progress` filtered by `UserId`, includes `Lesson` navigation property for display, counts total lessons, computes completed count and percent, and returns a shaped anonymous object (a JSON payload).
+- Side effects: none (read-only) — use `AsNoTracking()` could be added for performance.
+- Testing: mock `AppDbContext` with test data, set up a fake `ClaimsPrincipal` with a NameIdentifier claim, call method and assert returned shape and computed percentages.
+- Possible questions: what if the claim is missing or invalid? Currently `UserId` will throw; explain why the request is authorized, but also say you can harden parsing with `int.TryParse` and return `Unauthorized` if missing.
+\par
+B. `StartLesson(int lessonId)` (POST `/api/progress/start/{lessonId}`)\par
+- Purpose: create a new `UserProgress` row for this user-lesson combination when a user starts a lesson.
+- Behavior: checks lesson existence, prevents duplicates (returns Ok if already started), otherwise adds a `UserProgress` record with `StartedAt` = UTC now.
+- Side effects: writes to DB. No email is sent on start. Returns 200 OK with message. Discuss idempotency: repeated starts don't create duplicates.
+\par
+C. `CompleteLesson(int lessonId, int durationMinutes = 0)` (PUT `/api/progress/complete/{lessonId}`)\par
+- Purpose: mark lesson completed, optionally update duration, award points, and queue a completion email.
+- Steps to defend:\par
+  1. Validate lesson exists.\par
+  2. Fetch existing progress row (if any). If absent, create one and set StartedAt.\par
+  3. Update DurationMinutes when provided.\par
+  4. If not already completed, set `IsCompleted` and `CompletedAt`, update user `TotalPoints` (+50), and call `_emailService.SendLessonCompletionEmailAsync` (which queues email).\par
+  5. Save changes to DB and return success.
+- Side effects: DB write(s) and enqueued email. Potential concurrency issues: if two complete requests arrive concurrently they might both read `IsCompleted=false` and double-award points — defend by explaining transaction or DB constraints or using optimistic concurrency to prevent double awarding.
+- Testing: create tests for first-time complete, already-completed path (no awarding), and for duration update.
+\par
+---------------------------------------------------------------------\par
+5) Authentication and OAuth/JWT explanation (how to defend token-related code)
+\par
+- Type of auth used: JWT bearer tokens issued by the server at login. This is different from a full OAuth2 delegation flow; there is no authorization code flow implemented in this repo unless there are external provider integrations.
+\par
+- Where to look: `Program.cs` configures `AddJwtBearer` with `TokenValidationParameters` (Issuer, Audience, SigningKey). The server issues tokens at login (look in `AuthController.cs`).\par
+- What a token contains: subject (user id), claims (role), expiration. It is signed with HMAC SHA using symmetric `Jwt:Key`.
+\par
+- How to defend: explain token issuance pipeline: verify credentials (BCrypt), create claims, create `JwtSecurityToken` with expiry and sign, serialize token. On subsequent requests, `AddJwtBearer` validates signature and claims.
+\par
+- Security notes to mention: store secret securely; use short token lifetimes; consider refresh tokens, single sign-out, key rotation, and HTTPS enforcement. Do not store JWT in localStorage in production to prevent XSS attacks — suggest httpOnly cookies as an alternative.
+\par
+---------------------------------------------------------------------\par
+6) How to document any variable or global config quickly during the defense
+\par
+When asked "what is X variable": use this short script:
+- Where defined (file and configuration path). Example: `Jwt:Key` in `appsettings.json` or supplied via environment variables.
+- Purpose: used to sign JWT tokens (symmetric key).\par
+- Security: never commit secrets into source; in production use secrets manager.
+\par
+---------------------------------------------------------------------\par
+7) Practical study checklist (what to memorize and what to bring to the defense)
+- Memorize these files and be ready to open them live: `Program.cs`, `AuthController.cs`, `ProgressController.cs`, `EmailService.cs`, `AppDbContext.cs`.
+- Understand middleware order in `Program.cs`: exception handling, CORS, static files, authentication, authorization, controllers.
+- Walk through an end-to-end flow (login -> token -> protected endpoint -> DB update -> email queue). Practice explaining each step in 60–90 seconds.\par
+- Be ready to answer security questions: password hashing (BCrypt), JWT signing, secret management, CORS rules, and why StartTls is used for SMTP.
+\par
+---------------------------------------------------------------------\par
+8) Extra: a template to produce one-line summaries for every method you might be asked about
+- Use this format when the reviewer requests a short description: `File.Class.Method(params) -> [behavior] (side effects), calls: [X], returns: [Y]`\par
+Example: `ProgressController.CompleteLesson(int lessonId, int durationMinutes) -> marks lesson as complete, updates user points (+50 if first completion), queues lesson completion email; calls AppDbContext and IEmailService; returns IActionResult (200 OK or 404 NotFound).`
+\par
+---------------------------------------------------------------------\par
+9) Final tips on live navigation during a defense\par
+- If asked about a particular method, open the file and read the signature out loud, then use the template.\par
+- If asked about something you cannot remember exactly, be honest: explain where it is (file path) and say you will open it — reviewers prefer accurate reasoning over guessing.\par
+- If asked how to change behavior, speak to minimal, safe steps and mention testing and migration considerations.
+\par
+---------------------------------------------------------------------\par
+End of document.\par
+}

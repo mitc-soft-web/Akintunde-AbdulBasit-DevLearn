@@ -1,0 +1,47 @@
+{\rtf1\ansi\deff0
+{\fonttbl{\f0\fswiss Helvetica;}}
+\f0\fs24
+DevLearn - Explanation for Dad\par
+\par
+Purpose:\par
+This project is a small web application named "DevLearn". It helps people learn and take quizzes. Think of it like a simple website that teachers and students use: teachers can add lessons and quizzes, students view lessons, take quizzes, and see scores on a leaderboard.\par
+\par
+Two main parts (like two teams behind the scenes):\par
+1) Backend (the engine):\par
+- This is the part that runs on a server. It stores information (like users, lessons, quiz results) and follows rules about who can do what.\par
+- It talks to a database (a place where data is kept safely) and also handles sending emails (for example, when someone registers or needs a reset).\par
+- Important files you might hear about: \par
+  - "Program.cs": starts and configures the server.\par
+  - "Controllers": these are entry points that receive requests from the website and respond with data. For example, there is a "ProgressController" which handles a student\'s progress.\par
+  - "Services": small helpers the backend uses, like an email service to send messages.\par
+- Security: the backend makes sure only the right people (with a username and password) can do certain actions (like an admin managing content).\par
+\par
+2) Frontend (the website you see):\par
+- This is the part a person uses in a browser. It displays pages like the Dashboard, Admin page, Leaderboard, and Quiz pages.\par
+- When you click buttons or take a quiz, the frontend talks to the backend to get or store information.\par
+- Files you might see: components and pages such as "Dashboard.jsx", "AdminPage.jsx", "Quiz.jsx", and "LeaderboardPage.jsx". These build the screens you interact with.\par
+\par
+How the parts work together (simple flow):\par
+1) A person opens the website in a browser (frontend).\par
+2) The frontend asks the backend for information (for example, what lessons exist or what questions are in a quiz).\par
+3) The backend checks the database, applies rules, and returns the requested data.\par
+4) The frontend shows that data on the screen. When a user answers quiz questions, the frontend sends the answers to the backend to be recorded and scored.\par
+\par
+Database and storage:\par
+- The project uses a database system (MySQL) to store structured information like users, lessons, and scores.\par
+- The backend uses a technology called Entity Framework to read and write data in a safe, structured way. You can think of it as a translator between the program and the raw database.\par
+\par
+Typical users and features:\par
+- Student: signs in, studies lessons, takes quizzes, and views their progress or leaderboard position.\par
+- Admin/Teacher: signs in with higher permissions and can add or update lessons and quizzes, manage users, and view aggregate results.\par
+\par
+Running the app (high level):\par
+- Developers run the backend server on a computer (or a hosting service). The frontend runs in a browser pointed to that server.\par
+- When installed and started, the server listens for requests and the site becomes available to users on a web address.\par
+\par
+Why it matters:\par
+- This project helps make learning interactive and trackable. It automates scoring and lets teachers manage material easily.\par
+- It separates concerns: the backend safely manages data and rules, while the frontend focuses on user experience and display.\par
+\par
+If you want, I can also create a very short step-by-step guide to show how to start the app on your computer, or print this explanation as a nicely formatted Word document.\par
+}
